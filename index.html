@@ -277,7 +277,7 @@
     f.title = 'Die SinanWorks-Insel, in Öl gemalt'; f.allow = 'fullscreen';
     var q = new URLSearchParams(location.search), pass = new URLSearchParams({ embed: '' });
     ['shot', 'q', 'nointro', 'go'].forEach(function (k) { if (q.has(k)) pass.set(k, q.get(k)); });
-    f.src = '/entwuerfe/paint/?' + pass.toString().replace('embed=', 'embed');
+    f.src = '/entwuerfe/paint/?' + pass.toString().replace('embed=', 'embed') + '&v=2';   // v: bump when the world changes, past cached copies
     hero.insertBefore(f, hero.querySelector('.card'));
     function send(m) { f.contentWindow && f.contentWindow.postMessage(m, ORIGIN); }
     window.__island = { go: function (i) { send({ sw: 'go', i: i }); f.contentWindow.focus(); } };
