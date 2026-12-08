@@ -17,6 +17,17 @@ import { SITES, heightAt, gradAt, onDock, colliders, rng } from './layout.js';
 const q = new URLSearchParams(location.search);
 const LOW = q.get('q') === 'low' || matchMedia('(pointer: coarse)').matches;
 const SHOT = +q.get('shot') || 0;
+// ?embed: the world is the hero of the main page, in a frame; signs and doors then speak to that page
+const EMBED = q.has('embed') && parent !== window;
+const tell = (m) => { if (EMBED) parent.postMessage({ sw: 'x', ...m }, location.origin); };
+if (EMBED) document.body.classList.add('embed');
+tell({ sw: 'alive' });
+function openUrl(url) {
+  const hash = url.startsWith('/#') && url.slice(2);
+  if (EMBED && hash) tell({ sw: 'section', id: hash });
+  else if (EMBED) top.location.href = url;
+  else location.href = url;
+}
 const say = (t) => { const el = document.getElementById('loading'); if (el) el.querySelector('span').textContent = t; };
 const turn = () => new Promise((r) => setTimeout(r, 0));
 
@@ -75,6 +86,7 @@ const labels = document.getElementById('labels');
 for (const h of village.houses) {
   const el = document.createElement('a');
   el.className = 'label'; el.href = h.url; el.innerHTML = `${h.name}<small>${h.sub}</small>`;
+  el.addEventListener('click', (e) => { e.preventDefault(); openUrl(h.url); });
   labels.appendChild(el); h.el = el;
 }
 const prompt = document.getElementById('prompt');
@@ -86,7 +98,7 @@ addEventListener('keydown', (e) => {
   if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
   if (/^(Arrow|Key[WASD]|Space)/.test(e.code) && introT < INTRO) endIntro();
   if (e.code === 'Space' && !e.repeat) wantJump = true;
-  if (e.code === 'Enter' && nearHouse) location.href = nearHouse.url;
+  if (e.code === 'Enter' && nearHouse) openUrl(nearHouse.url);
   if (e.code === 'KeyH') document.getElementById('hint').classList.toggle('off');
   keys[e.code] = true;
 });
@@ -110,7 +122,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   }
   drag = null;
 });
-addEventListener('wheel', (e) => { zoom = THREE.MathUtils.clamp(zoom * Math.exp(e.deltaY * 0.001), 0.55, 2.6); }, { passive: true });
+if (!EMBED) addEventListener('wheel', (e) => { zoom = THREE.MathUtils.clamp(zoom * Math.exp(e.deltaY * 0.001), 0.55, 2.6); }, { passive: true });
 function fitView() {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -209,16 +221,51 @@ function endIntro() {
   clouds.mesh.visible = false;
   camReady = false;
   document.body.classList.remove('intro');
+  tell({ sw: 'intro', on: false });
 }
 if (INTRO) document.body.classList.add('intro');
+else tell({ sw: 'intro', on: false });
+
+// ---------------------------------------------------------------- stations: a hop over the island to a door
+let travel = null, lastNear;
+function goStation(i) {
+  const S = SITES[i]; if (!S) return;
+  if (introT < INTRO) endIntro();
+  const dest = new THREE.Vector3(S.door[0] + S.dx * 1.1, 0, S.door[1] + S.dz * 1.1);
+  if (!canStand(dest.x, dest.z)) dest.set(S.door[0] + S.dx * 2.2, 0, S.door[1] + S.dz * 2.2);
+  dest.y = heightAt(dest.x, dest.z);
+  const dist = dest.distanceTo(player.position);
+  travel = { from: player.position.clone(), to: dest, t: 0, dur: Math.min(1.9, Math.max(.8, dist / 13)), face: Math.atan2(-S.dx, -S.dz), yaw0: yaw, yaw: S.yaw, hop: Math.min(6, 1.5 + dist * .18) };
+  target = null;
+}
+let awake = true;
+addEventListener('message', (e) => {
+  if (e.origin !== location.origin || e.source !== parent || !e.data) return;
+  const m = e.data;
+  if (m.sw === 'go') goStation(+m.i);
+  else if (m.sw === 'jump') { if (introT < INTRO) endIntro(); wantJump = true; }
+  else if (m.sw === 'visible') awake = !!m.on;
+});
+if (q.has('go')) setTimeout(() => goStation(+q.get('go')), 300);
 
 function tick(dt) {
   dt = Math.min(dt, 1 / 20);
   time += dt;
   // --- movement, relative to where the eye looks
+  if (travel) {
+    travel.t += dt;
+    const u = Math.min(1, travel.t / travel.dur), e = ease(u);
+    player.position.lerpVectors(travel.from, travel.to, e);
+    player.position.y += Math.sin(Math.PI * u) * travel.hop;
+    let d = travel.face - player.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); player.rotation.y += d * Math.min(1, dt * 8);
+    let dy = travel.yaw - travel.yaw0; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw = travel.yaw0 + dy * e;
+    vy = 0; grounded = u >= 1;
+    if (u >= 1) travel = null;
+  }
   dir.set((keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0), 0, (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0));
   if (dir.lengthSq()) { target = null; dir.applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw); }
   else if (target) { dir.subVectors(target, player.position).setY(0); if (dir.lengthSq() < .09) { target = null; dir.set(0, 0, 0); } }
+  if (travel) dir.set(0, 0, 0);
   const moving = dir.lengthSq() > 0, feet = player.position.y;
   const run = keys.ShiftLeft || keys.ShiftRight;
   if (moving) {
@@ -234,6 +281,8 @@ function tick(dt) {
     walkT += dt * (run ? 19 : 14);
   } else walkT += (Math.round(walkT / Math.PI) * Math.PI - walkT) * Math.min(1, dt * 10);
   const sup = supportAt(player.position.x, player.position.z, player.position.y);
+  if (travel) { wantJump = false; }
+  else {
   if (wantJump && grounded) { vy = 10.5; grounded = false; squash = -.18; }
   vy -= 30 * dt; player.position.y += vy * dt;
   if (player.position.y <= sup || (grounded && player.position.y - sup < .35 && vy <= 0)) {
@@ -242,11 +291,13 @@ function tick(dt) {
     if (player.position.y < sup) player.position.y = sup;
     vy = 0; grounded = true;
   } else grounded = false;
+  }
   wantJump = false;
 
   // --- stations: the nearest door within reach
   nearHouse = null;
   for (const h of village.houses) if (Math.hypot(player.position.x - h.door.x, player.position.z - h.door.z) < 3.4) nearHouse = h;
+  if (nearHouse !== lastNear && introT >= INTRO && !travel) { lastNear = nearHouse; tell({ sw: 'near', i: nearHouse ? nearHouse.idx : -1 }); }
 
   // --- the islander's walk
   const sw = Math.sin(walkT), air = !grounded;
@@ -319,6 +370,7 @@ await renderer.compileAsync(scene, camera);
 tick(1 / 60);
 document.getElementById('loading')?.remove();
 let last = performance.now();
-renderer.setAnimationLoop(() => { const now = performance.now(); tick((now - last) / 1000); last = now; });
+renderer.setAnimationLoop(() => { const now = performance.now(); if (awake) tick((now - last) / 1000); last = now; });
+tell({ sw: 'ready' });
 setTimeout(() => document.getElementById('hint')?.classList.add('faded'), 9000);
 window.lab = { THREE, renderer, scene, camera, shared, player, village, trees, counts: { ...trees.counts, village: village.count }, step: (n = 1) => { for (let i = 0; i < n; i++) tick(1 / 60); }, setYaw(v) { yaw = v; }, setZoom(v) { zoom = v; }, teleport(x, z) { player.position.set(x, heightAt(x, z), z); camReady = false; } };

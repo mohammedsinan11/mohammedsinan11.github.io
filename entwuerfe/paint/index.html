@@ -30,7 +30,16 @@
   #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #efe6d6; font-size: 18px; z-index: 5; }
   #loading span::after { content: ' …'; }
   @media (max-width: 600px) { .label { font-size: 13px; } #hint { font-size: 12px; } }
+  /* as the hero of the main page: that page has the card, the hint and the station menu */
+  body.embed #back, body.embed #hint { display: none; }
+  body.embed #view canvas { touch-action: pan-y; }
+  body.embed #prompt { bottom: 70px; }
+  @media (max-width: 900px) { body.embed #prompt { bottom: 136px; } }
 </style>
+<script>
+  // inside the main page: a failure there turns that page to its still picture
+  if (parent !== window) addEventListener('error', (e) => parent.postMessage({ sw: 'fail', msg: String(e.message) }, location.origin));
+</script>
 <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js" } }</script>
 </head>
 <body>
